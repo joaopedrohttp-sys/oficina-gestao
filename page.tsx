@@ -1,78 +1,92 @@
-import { redirect } from 'next/navigation';
-import { ctx, detectar } from '@/lib/supabase';
+import { notFound } from 'next/navigation';
+import { revalidatePath } from 'next/cache';
+import { ctx, exigir, brl } from '@/lib/supabase';
 
-async function novoCliente(fd: FormData) {
+async function addItem(fd: FormData) {
   'use server';
   const { s, m } = await ctx();
-  const tel = String(fd.get('telefone') || '').replace(/[^\d+]/g, '');
-  const { data: c, error } = await s.from('clientes').insert({
-    empresa_id: m.empresa_id, nome: fd.get('nome'), doc_tipo: fd.get('doc_tipo'), doc_num: fd.get('doc_num'),
-    telefone: tel, aceita_marketing: fd.get('mkt') === 'on',
-  }).select('id').single();
+  const { data: sv } = await s.from('servicos').select('nome,preco').eq('id', fd.get('servico_id')).single();
+  const { error } = await s.from('ordem_itens').insert({
+    empresa_id: m.empresa_id, ordem_id: fd.get('ordem_id'), servico_id: fd.get('servico_id'),
+    mecanico_id: fd.get('mecanico_id') || null, descricao: sv.nome, preco: sv.preco,
+  });
   if (error) throw new Error(error.message);
-  const placa = String(fd.get('placa') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (placa) await s.from('veiculos').insert({ empresa_id: m.empresa_id, cliente_id: c.id, placa, modelo: fd.get('modelo') });
-  redirect('/?q=' + encodeURIComponent(String(fd.get('nome'))));
+  revalidatePath('/os/' + fd.get('ordem_id'));
 }
-async function abrirOS(fd: FormData) {
+async function delItem(fd: FormData) {
   'use server';
-  const { s, m } = await ctx();
-  const { data, error } = await s.from('ordens').insert({ empresa_id: m.empresa_id, cliente_id: fd.get('cliente_id'), veiculo_id: fd.get('veiculo_id') || null }).select('id').single();
+  const { s } = await ctx();
+  await s.from('ordem_itens').delete().eq('id', fd.get('id'));
+  revalidatePath('/os/' + fd.get('ordem_id'));
+}
+async function status(fd: FormData) {
+  'use server';
+  const { s } = await ctx();
+  await s.from('ordens').update({ status: fd.get('status') }).eq('id', fd.get('ordem_id'));
+  revalidatePath('/os/' + fd.get('ordem_id'));
+}
+async function pagar(fd: FormData) {
+  'use server';
+  await exigir('master', 'admin', 'financeiro');
+  const { s } = await ctx();
+  const { error } = await s.rpc('marcar_paga', { ordem: fd.get('ordem_id') });
   if (error) throw new Error(error.message);
-  redirect('/os/' + data.id);
+  revalidatePath('/os/' + fd.get('ordem_id'));
 }
 
-function diaDe(q: string) {
-  const [d, mo, a] = q.split('/').map(Number);
-  const ano = a ? (a < 100 ? 2000 + a : a) : new Date().getFullYear();
-  const ini = new Date(ano, mo - 1, d); const fim = new Date(ano, mo - 1, d + 1);
-  return [ini, fim];
-}
+const ETAPAS = [['aberta', 'Recebido'], ['orcamento', 'Orçamento'], ['em_servico', 'Em serviço'], ['pronta', 'Pronto']];
 
-export default async function Home({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const { q = '' } = await searchParams;
+export default async function OS({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
   const { s, m } = await ctx();
-  const tipo = detectar(q);
-  const [ini, fim] = tipo === 'data' ? diaDe(q.trim()) : (() => { const a = new Date(); a.setHours(0, 0, 0, 0); return [a, new Date(a.getTime() + 864e5)]; })();
-  const { data: agenda } = await s.from('agenda').select('id,inicio,clientes(nome),veiculos(placa,modelo)').gte('inicio', ini.toISOString()).lt('inicio', fim.toISOString()).order('inicio');
-  const { data: linhas } = tipo === 'data' ? { data: [] as any[] } : await s.rpc('buscar_clientes', { emp: m.empresa_id, q });
-  const grupos = new Map<string, any>();
-  (linhas ?? []).forEach((l: any) => { const g = grupos.get(l.cliente_id) ?? { ...l, veiculos: [] }; if (l.veiculo_id) g.veiculos.push(l); grupos.set(l.cliente_id, g); });
+  const { data: o } = await s.from('ordens')
+    .select('*, clientes(nome,telefone,doc_tipo,doc_num), veiculos(placa,modelo), ordem_itens(id,descricao,preco,mecanicos(nome))').eq('id', id).single();
+  if (!o) notFound();
+  const { data: servs } = await s.from('servicos').select('id,categoria,nome,preco').order('categoria').order('nome');
+  const { data: mecs } = await s.from('mecanicos').select('id,nome').eq('ativo', true).order('nome');
+  const cats = [...new Set((servs ?? []).map((x: any) => x.categoria))];
+  const total = (o.ordem_itens ?? []).reduce((a: number, i: any) => a + Number(i.preco), 0);
+  const site = process.env.NEXT_PUBLIC_SITE_URL ?? '';
+  const link = `${site}/portal/${o.token_portal}`;
+  const fone = String(o.clientes?.telefone ?? '').replace(/\D/g, '');
+  const zap = `https://wa.me/${fone}?text=${encodeURIComponent('Olá! Acompanhe seu veículo e aprove o orçamento por aqui: ' + link)}`;
+  const podePagar = ['master', 'admin', 'financeiro'].includes(m.papel);
   return (
     <>
-      <h2>Buscar cliente</h2>
-      <p className="s">Uma busca só: nome, CPF ou documento, telefone, placa ou data (dd/mm).</p>
-      <form><input name="q" defaultValue={q} placeholder="Digite o que você tem" aria-label="Busca única" />
-        <p className="s">{tipo ? <span className="pill ok">Detectado: {tipo}</span> : 'Mostrando os clientes mais recentes.'}</p></form>
-      <h3>{tipo === 'data' ? 'Agenda do dia ' + q : 'Agenda de hoje'}</h3>
-      {(agenda ?? []).length === 0 && <p className="s">Nenhum agendamento neste dia.</p>}
-      {(agenda ?? []).map((a: any) => (
-        <div className="card" key={a.id}><b>{new Date(a.inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b> {a.clientes?.nome}<br /><span className="s">{a.veiculos?.modelo} {a.veiculos?.placa}</span></div>
-      ))}
-      {[...grupos.values()].map((g: any) => (
-        <div className="card tag" key={g.cliente_id}>
-          <h3>{g.nome}</h3><p className="s">{g.doc_tipo.toUpperCase()} {g.doc_num} · {g.telefone}</p>
-          {g.veiculos.length === 0 && <form action={abrirOS}><input type="hidden" name="cliente_id" value={g.cliente_id} /><button className="btn sm">Abrir OS sem veículo</button></form>}
-          {g.veiculos.map((v: any) => (
-            <form action={abrirOS} className="item" key={v.veiculo_id}>
-              <input type="hidden" name="cliente_id" value={g.cliente_id} /><input type="hidden" name="veiculo_id" value={v.veiculo_id} />
-              <span className="sp">{v.modelo} <b>{v.placa}</b></span><button className="btn sm">Abrir OS</button>
-            </form>
+      <h2>OS {o.numero}</h2>
+      <div className="card tag">
+        <div className="row"><div className="sp"><h3>{o.clientes?.nome}</h3><span className="s">{o.clientes?.doc_tipo?.toUpperCase()} {o.clientes?.doc_num}<br />{o.clientes?.telefone}</span></div>
+          <span className="pill">{o.veiculos?.placa ?? 'sem placa'}</span></div>
+        <p className="s" style={{ marginTop: 8 }}>{o.veiculos?.modelo}</p>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          {ETAPAS.map(([k, n]) => (
+            <form action={status} key={k}><input type="hidden" name="ordem_id" value={o.id} /><input type="hidden" name="status" value={k} />
+              <button className={'btn sm' + (o.status === k ? '' : ' g')}>{n}</button></form>
           ))}
         </div>
-      ))}
-      {tipo !== 'data' && grupos.size === 0 && q && <p className="s">Nenhum cliente encontrado. Cadastre abaixo.</p>}
-      <h2>Novo cliente</h2>
-      <form action={novoCliente} className="card">
-        <input name="nome" placeholder="Nome completo" required />
-        <select name="doc_tipo" aria-label="Tipo de documento"><option value="cpf">CPF</option><option value="dni_ar">DNI (Argentina)</option><option value="ci_py">Cédula (Paraguai)</option><option value="outro">Outro</option></select>
-        <input name="doc_num" placeholder="Número do documento" required />
-        <input name="telefone" placeholder="Telefone internacional, ex.: +5545999123456" pattern="\+\d{8,15}" title="Use o formato internacional, começando com +" required />
-        <input name="placa" placeholder="Placa" />
-        <input name="modelo" placeholder="Modelo do veículo" />
-        <label className="s"><input type="checkbox" name="mkt" style={{ width: 'auto', marginRight: 8 }} />Cliente autoriza receber promoções e lembretes</label>
-        <button className="btn">Cadastrar cliente</button>
+      </div>
+      <h3>Serviços</h3>
+      <div className="card">
+        {(o.ordem_itens ?? []).length === 0 && <p className="s">Nenhum serviço ainda. Escolha um abaixo.</p>}
+        {(o.ordem_itens ?? []).map((i: any) => (
+          <div className="item" key={i.id}><span className="sp">{i.descricao}<br /><span className="s">{i.mecanicos?.nome ?? 'sem mecânico'}</span></span><b>{brl(i.preco)}</b>
+            <form action={delItem}><input type="hidden" name="id" value={i.id} /><input type="hidden" name="ordem_id" value={o.id} /><button className="btn g sm" aria-label="Remover serviço">×</button></form></div>
+        ))}
+        <div className="tot"><span>Total</span><span>{brl(total)}</span></div>
+      </div>
+      <form action={addItem} className="card">
+        <input type="hidden" name="ordem_id" value={o.id} />
+        <select name="servico_id" aria-label="Serviço" required>
+          <option value="">Escolha o serviço</option>
+          {cats.map((c: any) => <optgroup key={c} label={c}>{(servs ?? []).filter((x: any) => x.categoria === c).map((x: any) => <option key={x.id} value={x.id}>{x.nome}, {brl(x.preco)}</option>)}</optgroup>)}
+        </select>
+        <select name="mecanico_id" aria-label="Mecânico responsável"><option value="">Mecânico responsável</option>{(mecs ?? []).map((x: any) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select>
+        <button className="btn">Adicionar serviço</button>
       </form>
+      <a className="btn g" href={zap} target="_blank" rel="noreferrer">Enviar link ao cliente pelo WhatsApp</a>
+      {podePagar && (o.paga_em
+        ? <p className="s" style={{ marginTop: 10 }}><span className="pill ok">Paga</span> A comissão entra no fechamento.</p>
+        : <form action={pagar} style={{ marginTop: 10 }}><input type="hidden" name="ordem_id" value={o.id} /><button className="btn">Registrar pagamento</button></form>)}
     </>
   );
 }
