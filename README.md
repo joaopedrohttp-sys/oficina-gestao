@@ -12,8 +12,14 @@ Next.js 15 + Supabase (banco, login e fotos) + Vercel. Multiempresa: cada oficin
 - **Portal do cliente** por link com token: status, serviços e histórico do veículo.
 - Registro de alterações (audit_log) em OS, itens e clientes.
 
+## Módulo 2: agenda e verificação em duas etapas
+- **Agenda** (`/agenda`): dia a dia, novo agendamento (busca o cliente, escolhe mecânico, data, hora e duração), confirmar, concluir, faltou, cancelar e **abrir a OS** direto do agendamento. O banco impede dois agendamentos no mesmo horário para o mesmo mecânico.
+- **Verificação em duas etapas** (`/seguranca`): ativa o app autenticador (TOTP). Quem ativar passa a digitar o código a cada acesso. Master, admin e financeiro veem um aviso até ativar.
+- Migração: `supabase/migrations/0002_agenda.sql`. Horários no fuso de Brasília.
+- Antes de usar o 2FA, confira no Supabase (Authentication, Multi-Factor) se o TOTP está ligado.
+
 ## Ainda não está nesta versão
-Login em dois fatores (o Supabase suporta TOTP; falta a tela), limite de acessos por licença, criação de agendamentos pela tela (a tabela existe), Google Agenda, WhatsApp oficial, notas fiscais, consulta por placa, importação de sistemas antigos, módulo de planos e precificação, documentos legais e white label completo (hoje só a cor), IA e lembretes de manutenção.
+Limite de acessos por licença, sincronização com o Google Agenda, WhatsApp oficial, notas fiscais, consulta por placa, importação de sistemas antigos, módulo de planos e precificação, documentos legais e white label completo (hoje só a cor), IA e lembretes de manutenção.
 
 ## Como colocar no ar
 1. **Supabase**: o projeto `oficina-gestao` já foi criado e a migração já foi aplicada nele (URL e chave pública estão em `.env.example`). Falta só, em Authentication, definir a Site URL com o endereço da Vercel. Para criar outro projeto, rode `supabase/migrations/0001_base.sql` no SQL Editor.
