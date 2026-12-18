@@ -18,8 +18,15 @@ Next.js 15 + Supabase (banco, login e fotos) + Vercel. Multiempresa: cada oficin
 - Migração: `supabase/migrations/0002_agenda.sql`. Horários no fuso de Brasília.
 - Antes de usar o 2FA, confira no Supabase (Authentication, Multi-Factor) se o TOTP está ligado.
 
+## Módulos 3, 4 e 5
+- **Estoque** (`/estoque`): peças com saldo, mínimo, custo médio e preço de venda; entrada manual; **entrada por XML de NF-e** (`/estoque/nota`) com ICMS, IPI, ST, PIS e COFINS por item e custo calculado conforme a configuração fiscal da oficina. **Peça de giro** lançada direto na OS, sem criar saldo. Peça usada na OS baixa o estoque; remover da OS devolve. Peça não gera comissão.
+- **Contas** (`/contas`): contas a pagar (geradas pelas parcelas da nota ou lançadas à mão), gastos internos, resumo da semana (destaque na segunda-feira), atrasadas e aviso com a antecedência definida pelo master.
+- **Contabilidade** (`/contabilidade`): pacote por período, liberado pelo financeiro; depois de liberado, baixa CSV de contas, comissões, OS pagas e notas de compra.
+- **CRM** (`/crm`): lembretes de manutenção por data e km (regras por serviço), leads por etapa, reativação de clientes inativos. O contato abre o WhatsApp com a mensagem pronta e fica registrado, e só para cliente que autorizou.
+- Migrações: `0003_estoque.sql`, `0004_financeiro.sql`, `0005_crm.sql`. XML de exemplo para testar: `exemplos/nfe_exemplo.xml`.
+
 ## Ainda não está nesta versão
-Limite de acessos por licença, sincronização com o Google Agenda, WhatsApp oficial, notas fiscais, consulta por placa, importação de sistemas antigos, módulo de planos e precificação, documentos legais e white label completo (hoje só a cor), IA e lembretes de manutenção.
+Limite de acessos por licença, envio automático de lembretes (hoje o contato abre o WhatsApp para a pessoa enviar), WhatsApp oficial, emissão de notas fiscais, entrega automática do pacote na pasta da contabilidade, XML original da nota guardado para a contabilidade, consulta por placa, importação de sistemas antigos, módulo de planos e precificação, documentos legais e white label completo (hoje só a cor), IA e campanhas sazonais.
 
 ## Como colocar no ar
 1. **Supabase**: o projeto `oficina-gestao` já foi criado e a migração já foi aplicada nele (URL e chave pública estão em `.env.example`). Falta só, em Authentication, definir a Site URL com o endereço da Vercel. Para criar outro projeto, rode `supabase/migrations/0001_base.sql` no SQL Editor.
