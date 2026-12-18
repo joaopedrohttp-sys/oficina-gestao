@@ -13,7 +13,6 @@ alter table agenda add constraint agenda_fim_ok check (fim > inicio);
 alter table agenda add constraint agenda_sem_conflito
   exclude using gist (mecanico_id with =, tstzrange(inicio, fim) with &&)
   where (mecanico_id is not null and status in ('agendado','confirmado'));
-
 create function agenda_defaults() returns trigger language plpgsql set search_path=public as $$
 begin
   if new.fim is null then new.fim := new.inicio + interval '1 hour'; end if;
