@@ -13,7 +13,6 @@ async function reduzir(f: File): Promise<Blob> {
   c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
   return new Promise((ok) => c.toBlob((b) => ok(b!), 'image/jpeg', 0.8));
 }
-
 export default function FotoUpload({ empresaId, ordemId, registrar }: { empresaId: string; ordemId: string; registrar: (fd: FormData) => Promise<void> }) {
   const [msg, setMsg] = useState('');
   async function enviar(e: React.ChangeEvent<HTMLInputElement>, tipo: string) {
