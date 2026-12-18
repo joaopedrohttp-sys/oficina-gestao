@@ -31,7 +31,6 @@ export async function exigir(...papeis: string[]) {
 }
 
 export const brl = (n: number) => 'R$ ' + Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
 export function detectar(q: string) {
   q = q.trim(); if (!q) return '';
   const d = q.replace(/\D/g, '');
