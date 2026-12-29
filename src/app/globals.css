@@ -96,7 +96,6 @@ button, input, select, textarea {
   font: inherit;
 }
 
-/* Utility classes (compatíveis com o código atual enquanto migramos) */
 .card {
   background: hsl(var(--card));
   border: 1px solid hsl(var(--border));
@@ -198,3 +197,17 @@ input:focus, select:focus, textarea:focus {
   color: hsl(var(--muted-foreground));
   font-size: 0.875rem;
 }
+
+/* compat com classes antigas */
+.s { color: hsl(var(--muted-foreground)); margin: 0 0 10px; font-size: 14px; }
+.row { display: flex; gap: 10px; align-items: center; }
+.sp { flex: 1; }
+.tag { border-left: 6px solid hsl(var(--primary)); }
+.tot { display: flex; justify-content: space-between; font-weight: 800; font-size: 18px; padding-top: 8px; border-top: 1.5px solid hsl(var(--border)); margin-top: 6px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.item { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px dashed hsl(var(--border)); }
+.btn.g, .btn.sm.g { background: none; color: hsl(var(--foreground)); border: 1.5px solid hsl(var(--border)); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+td, th { text-align: left; padding: 8px 4px; border-top: 1px solid hsl(var(--border)); }
+th { color: hsl(var(--muted-foreground)); border-top: 0; }
+td:last-child, th:last-child { text-align: right; }
