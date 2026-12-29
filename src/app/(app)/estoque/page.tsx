@@ -8,8 +8,8 @@ async function cadastrarPeca(fd: FormData) {
   const { error } = await s.from('pecas').insert({
     empresa_id: m.empresa_id,
     codigo: String(fd.get('codigo') || '').trim() || null,
-    descricao: String(fd.get('descricao') || '').trim(),
-    preco: Number(fd.get('preco') || 0),
+    nome: String(fd.get('nome') || '').trim(),
+    preco_venda: Number(fd.get('preco') || 0),
     custo_medio: Number(fd.get('custo') || 0),
     estoque_min: Number(fd.get('min') || 0),
   });
@@ -41,12 +41,12 @@ async function importarXml(fd: FormData) {
     .from('notas_entrada')
     .insert({
       empresa_id: m.empresa_id,
-      chave: nota.chave,
+      chave: nota.chave || null,
       numero: nota.numero,
       serie: nota.serie,
       emissao: nota.emissao || null,
       fornecedor: nota.fornecedor,
-      cnpj: nota.cnpj,
+      fornecedor_cnpj: nota.cnpj,
       total: nota.total,
       icms: nota.icms,
       ipi: nota.ipi,
@@ -96,8 +96,8 @@ export default async function Estoque() {
   const { s, m } = await exigir('master', 'admin', 'atendimento', 'mecanico', 'financeiro');
   const { data: pecas } = await s
     .from('pecas')
-    .select('id,codigo,descricao,preco,custo_medio,estoque_min')
-    .order('descricao')
+    .select('id,codigo,nome,preco_venda,custo_medio,estoque_min')
+    .order('nome')
     .limit(200);
   const { data: saldos } = await s.from('movimentos_estoque').select('peca_id,qtd');
   const saldoMap = new Map<string, number>();
@@ -129,7 +129,7 @@ export default async function Estoque() {
         <h3>Nova peça</h3>
         <form action={cadastrarPeca}>
           <input name="codigo" placeholder="Código (opcional)" />
-          <input name="descricao" placeholder="Descrição" required />
+          <input name="nome" placeholder="Nome da peça" required />
           <div className="grid3">
             <input name="preco" type="number" step="0.01" placeholder="Preço venda" />
             <input name="custo" type="number" step="0.01" placeholder="Custo médio" />
@@ -150,10 +150,10 @@ export default async function Estoque() {
           <div key={p.id} className="card">
             <div className="row">
               <div className="sp">
-                <b>{p.descricao}</b>
+                <b>{p.nome}</b>
                 <div className="s">
                   {p.codigo ? `Cód. ${p.codigo} · ` : ''}
-                  saldo {sal} {baixo ? '· baixo' : ''} · custo {brl(p.custo_medio)} · venda {brl(p.preco)}
+                  saldo {sal} {baixo ? '· baixo' : ''} · custo {brl(p.custo_medio)} · venda {brl(p.preco_venda)}
                 </div>
               </div>
               <span className={'pill' + (baixo ? ' warn' : ' ok')}>{sal}</span>
