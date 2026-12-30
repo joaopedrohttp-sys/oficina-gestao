@@ -1,7 +1,7 @@
 /**
- * RAG / contexto da oficina — fase 1.
- * Monta conhecimento operacional para o assistente.
- * LLM externo (Grok, etc.) pluga em gerarRespostaAssistente quando houver AI_API_KEY.
+ * RAG / contexto da oficina.
+ * Fase 1: regras locais + base de conhecimento.
+ * Fase 2: LLM quando AI_API_KEY está definida (xAI Grok / OpenAI-compatible).
  */
 
 export type FatoConhecimento = {
@@ -27,6 +27,13 @@ export type SugestaoCRM = {
   titulo: string;
   detalhe: string;
   acaoHref?: string;
+};
+
+export type RespostaAssistente = {
+  texto: string;
+  fonte: 'llm' | 'local';
+  modelo?: string;
+  erro?: string;
 };
 
 /** Regras determinísticas — funcionam sem API de IA. */
@@ -103,26 +110,32 @@ export function gerarSugestoesOperacionais(opts: {
   return s.sort((a, b) => ordem[a.prioridade] - ordem[b.prioridade]);
 }
 
-/** Texto de contexto para futuro LLM (RAG prompt). */
 export function montarPromptContexto(
   contexto: ContextoOficina,
   fatos: FatoConhecimento[],
+  sugestoes: SugestaoCRM[],
   pergunta?: string
 ): string {
   const linhas: string[] = [
-    'Você é o assistente operacional de uma oficina mecânica.',
-    'Use apenas os dados abaixo. Se não souber, diga que falta informação.',
-    '',
-    '## Métricas',
-    `- Clientes: ${contexto.clientes_total ?? 0}`,
+    '## Métricas operacionais',
+    `- Clientes cadastrados: ${contexto.clientes_total ?? 0}`,
     `- Leads abertos: ${contexto.leads_abertos ?? 0}`,
-    `- OS abertas: ${contexto.os_abertas ?? 0}`,
-    `- OS prontas: ${contexto.os_prontas ?? 0}`,
     `- Leads por status: ${JSON.stringify(contexto.leads_por_status ?? {})}`,
+    `- OS em andamento: ${contexto.os_abertas ?? 0}`,
+    `- OS prontas: ${contexto.os_prontas ?? 0}`,
     '',
-    '## Conhecimento da empresa',
+    '## Sugestões já calculadas pelo sistema',
   ];
 
+  if (sugestoes.length === 0) {
+    linhas.push('(nenhuma prioridade crítica no momento)');
+  } else {
+    sugestoes.forEach((s, i) => {
+      linhas.push(`${i + 1}. [${s.prioridade}] ${s.titulo} — ${s.detalhe}`);
+    });
+  }
+
+  linhas.push('', '## Conhecimento da empresa (fatos cadastrados)');
   if (fatos.length === 0) {
     linhas.push('(nenhum fato cadastrado)');
   } else {
@@ -138,20 +151,15 @@ export function montarPromptContexto(
   return linhas.join('\n');
 }
 
-/**
- * Fase 1: resposta local sem provedor externo.
- * Quando AI_API_KEY existir, trocar o corpo por chamada ao provedor.
- */
-export async function gerarRespostaAssistente(opts: {
+function respostaLocal(opts: {
   contexto: ContextoOficina;
   fatos: FatoConhecimento[];
   pergunta: string;
   sugestoes: SugestaoCRM[];
-}): Promise<string> {
+}): string {
   const q = opts.pergunta.trim().toLowerCase();
   const { contexto, fatos, sugestoes } = opts;
 
-  // Atalhos determinísticos
   if (/lead|pipeline|funil/.test(q)) {
     return `Há ${contexto.leads_abertos ?? 0} lead(s) em aberto. Status: ${JSON.stringify(contexto.leads_por_status ?? {})}.`;
   }
@@ -180,7 +188,107 @@ export async function gerarRespostaAssistente(opts: {
   }
 
   return (
-    montarPromptContexto(contexto, fatos, opts.pergunta).slice(0, 500) +
-    '\n\n(Assistente local — conecte AI_API_KEY para respostas generativas.)'
+    'Não encontrei um atalho local para essa pergunta. ' +
+    'Configure AI_API_KEY no servidor (Vercel) para respostas generativas com Grok, ' +
+    'ou reformule (leads, OS, clientes, garantia).'
   );
+}
+
+function configLlm(): {
+  key: string;
+  baseUrl: string;
+  model: string;
+  provider: string;
+} | null {
+  const key = process.env.AI_API_KEY?.trim();
+  if (!key) return null;
+
+  const provider = (process.env.AI_PROVIDER || 'grok').toLowerCase();
+  const model =
+    process.env.AI_MODEL?.trim() ||
+    (provider === 'openai' ? 'gpt-4o-mini' : provider === 'grok' ? 'grok-2-latest' : 'grok-2-latest');
+
+  const baseUrl = (
+    process.env.AI_BASE_URL?.trim() ||
+    (provider === 'openai' ? 'https://api.openai.com/v1' : 'https://api.x.ai/v1')
+  ).replace(/\/$/, '');
+
+  return { key, baseUrl, model, provider };
+}
+
+/** Indica se o LLM está configurado no ambiente do servidor. */
+export function iaLlmDisponivel(): boolean {
+  return !!process.env.AI_API_KEY?.trim();
+}
+
+async function chamarLlm(system: string, user: string, cfg: NonNullable<ReturnType<typeof configLlm>>): Promise<string> {
+  const url = `${cfg.baseUrl}/chat/completions`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.key}`,
+    },
+    body: JSON.stringify({
+      model: cfg.model,
+      temperature: 0.3,
+      max_tokens: 800,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`LLM HTTP ${res.status}: ${body.slice(0, 200)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: { message?: { content?: string } }[];
+  };
+  const text = data.choices?.[0]?.message?.content?.trim();
+  if (!text) throw new Error('LLM retornou resposta vazia');
+  return text;
+}
+
+const SYSTEM_PROMPT = `Você é o assistente operacional de uma oficina mecânica (SaaS multi-empresa).
+Regras:
+- Responda em português do Brasil, de forma objetiva e prática.
+- Use APENAS os dados de métricas, sugestões e fatos fornecidos no contexto.
+- Não invente números, clientes ou políticas que não estejam no contexto.
+- Se faltar informação, diga o que cadastrar (ex.: fato de garantia, lead com próxima ação).
+- Priorize ações concretas para o time (atendimento, financeiro, mecânico).
+- Não mencione que é um modelo de linguagem, a menos que perguntem.`;
+
+/**
+ * Gera resposta do assistente.
+ * Com AI_API_KEY: chama Grok (xAI) ou API OpenAI-compatible.
+ * Sem key: fallback local determinístico.
+ */
+export async function gerarRespostaAssistente(opts: {
+  contexto: ContextoOficina;
+  fatos: FatoConhecimento[];
+  pergunta: string;
+  sugestoes: SugestaoCRM[];
+}): Promise<RespostaAssistente> {
+  const cfg = configLlm();
+  const contextoTxt = montarPromptContexto(opts.contexto, opts.fatos, opts.sugestoes, opts.pergunta);
+
+  if (cfg) {
+    try {
+      const texto = await chamarLlm(SYSTEM_PROMPT, contextoTxt, cfg);
+      return { texto, fonte: 'llm', modelo: cfg.model };
+    } catch (e: any) {
+      const local = respostaLocal(opts);
+      return {
+        texto: local + '\n\n(LLM indisponível: ' + (e?.message || 'erro') + ' — usei resposta local.)',
+        fonte: 'local',
+        erro: e?.message || 'erro llm',
+      };
+    }
+  }
+
+  return { texto: respostaLocal(opts), fonte: 'local' };
 }

@@ -4,6 +4,7 @@ import { exigir } from '@/lib/supabase';
 import {
   gerarRespostaAssistente,
   gerarSugestoesOperacionais,
+  iaLlmDisponivel,
   type ContextoOficina,
   type FatoConhecimento,
 } from '@/lib/rag';
@@ -97,13 +98,13 @@ async function perguntarAssistente(fd: FormData) {
     const { data: lem } = await s.rpc('lembretes_manutencao', { emp: m.empresa_id, aviso: 30 });
     lembretesCount = (lem ?? []).length;
   } catch {
-    /* migration pode não estar aplicada */
+    /* ok */
   }
   try {
     const { data: ina } = await s.rpc('clientes_inativos', { emp: m.empresa_id, dias: 180 });
     inativosCount = (ina ?? []).length;
   } catch {
-    /* ignore */
+    /* ok */
   }
 
   const { count: leadsParados } = await s
@@ -119,7 +120,7 @@ async function perguntarAssistente(fd: FormData) {
     leadsParados: leadsParados ?? 0,
   });
 
-  const resposta = await gerarRespostaAssistente({
+  const result = await gerarRespostaAssistente({
     contexto,
     fatos,
     pergunta,
@@ -130,8 +131,12 @@ async function perguntarAssistente(fd: FormData) {
     empresa_id: m.empresa_id,
     tipo: 'consulta',
     pergunta,
-    resposta,
-    meta: { fonte: 'local-rag-v1' },
+    resposta: result.texto,
+    meta: {
+      fonte: result.fonte,
+      modelo: result.modelo ?? null,
+      erro: result.erro ?? null,
+    },
   });
 
   revalidatePath('/crm');
@@ -139,6 +144,7 @@ async function perguntarAssistente(fd: FormData) {
 
 export default async function CRM() {
   const { s, m } = await exigir('master', 'admin', 'atendimento');
+  const llmOn = iaLlmDisponivel();
 
   const { data: leads } = await s
     .from('leads')
@@ -180,7 +186,7 @@ export default async function CRM() {
 
   const { data: ultimasConsultas } = await s
     .from('ia_eventos')
-    .select('id,pergunta,resposta,criado_em')
+    .select('id,pergunta,resposta,meta,criado_em')
     .eq('tipo', 'consulta')
     .order('criado_em', { ascending: false })
     .limit(5);
@@ -199,12 +205,22 @@ export default async function CRM() {
   return (
     <>
       <h2>CRM</h2>
-      <p className="s">Leads, lembretes, reativação e assistente da oficina (IA fase 1).</p>
+      <p className="s">Leads, lembretes, reativação e assistente da oficina (IA fase 2).</p>
 
       <div className="card tag">
         <h3>Assistente da oficina</h3>
         <p className="s">
-          Sugestões com base em OS, leads e base de conhecimento. Sem API externa ainda — respostas locais.
+          {llmOn ? (
+            <>
+              <span className="pill ok">LLM ativo</span> Respostas via API (Grok/xAI ou provedor configurado) + contexto
+              RAG da oficina.
+            </>
+          ) : (
+            <>
+              <span className="pill">modo local</span> Configure <code>AI_API_KEY</code> no Vercel para ativar o Grok.
+              Sugestões e atalhos continuam funcionando offline.
+            </>
+          )}
         </p>
         {sugestoes.length > 0 && (
           <div style={{ marginBottom: 12 }}>
@@ -225,14 +241,25 @@ export default async function CRM() {
           </div>
         )}
         <form action={perguntarAssistente}>
-          <input name="pergunta" placeholder="Ex.: quantos leads abertos? política de garantia?" required />
+          <input
+            name="pergunta"
+            placeholder="Ex.: o que priorizar hoje? qual a política de garantia?"
+            required
+          />
           <button className="btn" type="submit">
             Perguntar
           </button>
         </form>
         {(ultimasConsultas ?? []).map((ev: any) => (
           <div key={ev.id} className="card" style={{ marginTop: 8 }}>
-            <div className="s">Você: {ev.pergunta}</div>
+            <div className="s">
+              Você: {ev.pergunta}{' '}
+              {ev.meta?.fonte === 'llm' ? (
+                <span className="pill ok">llm {ev.meta?.modelo || ''}</span>
+              ) : (
+                <span className="pill">local</span>
+              )}
+            </div>
             <div style={{ whiteSpace: 'pre-wrap' }}>{ev.resposta}</div>
           </div>
         ))}
@@ -240,7 +267,7 @@ export default async function CRM() {
 
       <div className="card">
         <h3>Base de conhecimento</h3>
-        <p className="s">Fatos que a IA usa para aprender como a oficina opera.</p>
+        <p className="s">Fatos que alimentam o RAG (garantia, horários, processos).</p>
         <form action={adicionarFato}>
           <select name="tipo" defaultValue="fato">
             <option value="fato">Fato</option>
