@@ -27,7 +27,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   } = await supabase.auth.getUser();
   if (!user) redirect('/login');
 
-  // MFA
   const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
   if (aal && aal.nextLevel === 'aal2' && aal.currentLevel !== 'aal2') {
     redirect('/login/mfa');
@@ -61,7 +60,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const empresa = (m as any).empresas;
   const cor = empresa?.marca?.cor ?? '#f97316';
 
-  // Avisos financeiros
   let avisoContas = 0;
   let isSegunda = false;
   if (tem('master', 'admin', 'financeiro')) {
@@ -85,6 +83,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: '/financeiro', label: 'Financeiro', roles: ['master', 'admin', 'financeiro'] },
     { href: '/contas', label: 'Contas', roles: ['master', 'admin', 'financeiro'] },
     { href: '/contabilidade', label: 'Contabilidade', roles: ['master', 'admin', 'financeiro'] },
+    { href: '/importacao', label: 'Importação', roles: ['master', 'admin'] },
+    { href: '/open-finance', label: 'Open Finance', roles: ['master', 'admin', 'financeiro'] },
     { href: '/cadastros', label: 'Cadastros', roles: ['master', 'admin'] },
     { href: '/seguranca', label: 'Segurança', roles: ['master', 'admin', 'financeiro', 'atendimento', 'mecanico'] },
   ].filter((item) => tem(...item.roles));
