@@ -36,7 +36,6 @@ export type RespostaAssistente = {
   erro?: string;
 };
 
-/** Regras determinísticas — funcionam sem API de IA. */
 export function gerarSugestoesOperacionais(opts: {
   contexto: ContextoOficina;
   lembretesCount: number;
@@ -60,7 +59,7 @@ export function gerarSugestoesOperacionais(opts: {
     s.push({
       id: 'lembretes',
       prioridade: 'alta',
-      titulo: `${lembretesCount} manutenção(ões) no radar (30 dias)`,
+      titulo: `${lembretesCount} manutenção(ões) no radar`,
       detalhe: 'Contatar clientes com aceite de marketing para agendar.',
       acaoHref: '/crm',
     });
@@ -81,7 +80,7 @@ export function gerarSugestoesOperacionais(opts: {
       id: 'inativos',
       prioridade: 'media',
       titulo: `${inativosCount} cliente(s) inativo(s) com aceite de contato`,
-      detalhe: 'Campanha de reativação (revisão / alinhamento) costuma recuperar agenda.',
+      detalhe: 'Campanha de reativação costuma recuperar agenda.',
       acaoHref: '/crm',
     });
   }
@@ -101,7 +100,7 @@ export function gerarSugestoesOperacionais(opts: {
       id: 'conhecimento',
       prioridade: 'baixa',
       titulo: 'Base de conhecimento da oficina vazia',
-      detalhe: 'Cadastre fatos (horário, especialidade, política de garantia) para a IA aprender o jeito da casa.',
+      detalhe: 'Cadastre fatos (horário, especialidade, garantia) para a IA aprender o jeito da casa.',
       acaoHref: '/crm',
     });
   }
@@ -160,16 +159,17 @@ function respostaLocal(opts: {
   const q = opts.pergunta.trim().toLowerCase();
   const { contexto, fatos, sugestoes } = opts;
 
-  if (/lead|pipeline|funil/.test(q)) {
-    return `Há ${contexto.leads_abertos ?? 0} lead(s) em aberto. Status: ${JSON.stringify(contexto.leads_por_status ?? {})}.`;
+  // Ordem importa: cliente antes de OS (evita confusão com "oficina")
+  if (/\bclientes?\b|\bcadastrados?\b/.test(q) && !/\bleads?\b/.test(q)) {
+    return `Há ${contexto.clientes_total ?? 0} cliente(s) cadastrado(s) na base.`;
   }
-  if (/os|ordem|oficina|serviço|servico/.test(q)) {
-    return `OS em andamento: ${contexto.os_abertas ?? 0}. Prontas: ${contexto.os_prontas ?? 0}.`;
+  if (/\bleads?\b|pipeline|funil/.test(q)) {
+    return `Há ${contexto.leads_abertos ?? 0} lead(s) em aberto. Por status: ${JSON.stringify(contexto.leads_por_status ?? {})}.`;
   }
-  if (/cliente/.test(q)) {
-    return `Base com ${contexto.clientes_total ?? 0} cliente(s) cadastrado(s).`;
+  if (/\bos\b|ordens?|manuten|óleo|serviços? em andamento|prontas?/.test(q)) {
+    return `OS em andamento: ${contexto.os_abertas ?? 0}. OS prontas: ${contexto.os_prontas ?? 0}.`;
   }
-  if (/garantia|horário|horario|especialidade|política|politica/.test(q) && fatos.length) {
+  if (/garantia|horário|horario|especialidade|política|politica|processo/.test(q) && fatos.length) {
     return fatos
       .slice(0, 5)
       .map((f) => `• ${f.titulo ? f.titulo + ': ' : ''}${f.conteudo}`)
@@ -189,8 +189,8 @@ function respostaLocal(opts: {
 
   return (
     'Não encontrei um atalho local para essa pergunta. ' +
-    'Configure AI_API_KEY no servidor (Vercel) para respostas generativas com Grok, ' +
-    'ou reformule (leads, OS, clientes, garantia).'
+    'Configure AI_API_KEY no servidor (Vercel) para respostas generativas, ' +
+    'ou pergunte sobre clientes, leads, OS ou garantia.'
   );
 }
 
@@ -206,7 +206,7 @@ function configLlm(): {
   const provider = (process.env.AI_PROVIDER || 'grok').toLowerCase();
   const model =
     process.env.AI_MODEL?.trim() ||
-    (provider === 'openai' ? 'gpt-4o-mini' : provider === 'grok' ? 'grok-2-latest' : 'grok-2-latest');
+    (provider === 'openai' ? 'gpt-4o-mini' : 'grok-2-latest');
 
   const baseUrl = (
     process.env.AI_BASE_URL?.trim() ||
@@ -216,12 +216,15 @@ function configLlm(): {
   return { key, baseUrl, model, provider };
 }
 
-/** Indica se o LLM está configurado no ambiente do servidor. */
 export function iaLlmDisponivel(): boolean {
   return !!process.env.AI_API_KEY?.trim();
 }
 
-async function chamarLlm(system: string, user: string, cfg: NonNullable<ReturnType<typeof configLlm>>): Promise<string> {
+async function chamarLlm(
+  system: string,
+  user: string,
+  cfg: NonNullable<ReturnType<typeof configLlm>>
+): Promise<string> {
   const url = `${cfg.baseUrl}/chat/completions`;
   const res = await fetch(url, {
     method: 'POST',
@@ -231,7 +234,7 @@ async function chamarLlm(system: string, user: string, cfg: NonNullable<ReturnTy
     },
     body: JSON.stringify({
       model: cfg.model,
-      temperature: 0.3,
+      temperature: 0.2,
       max_tokens: 800,
       messages: [
         { role: 'system', content: system },
@@ -254,19 +257,14 @@ async function chamarLlm(system: string, user: string, cfg: NonNullable<ReturnTy
 }
 
 const SYSTEM_PROMPT = `Você é o assistente operacional de uma oficina mecânica (SaaS multi-empresa).
-Regras:
-- Responda em português do Brasil, de forma objetiva e prática.
-- Use APENAS os dados de métricas, sugestões e fatos fornecidos no contexto.
-- Não invente números, clientes ou políticas que não estejam no contexto.
-- Se faltar informação, diga o que cadastrar (ex.: fato de garantia, lead com próxima ação).
-- Priorize ações concretas para o time (atendimento, financeiro, mecânico).
-- Não mencione que é um modelo de linguagem, a menos que perguntem.`;
+Regras obrigatórias:
+- Responda em português do Brasil, de forma objetiva.
+- Use APENAS os números e fatos do contexto. Não invente.
+- "Clientes cadastrados" é diferente de "OS" (ordens de serviço). Não troque um pelo outro.
+- Se a pergunta for sobre quantidade de clientes, use exatamente o campo "Clientes cadastrados".
+- Se faltar informação, diga o que cadastrar.
+- Priorize ações concretas para o time.`;
 
-/**
- * Gera resposta do assistente.
- * Com AI_API_KEY: chama Grok (xAI) ou API OpenAI-compatible.
- * Sem key: fallback local determinístico.
- */
 export async function gerarRespostaAssistente(opts: {
   contexto: ContextoOficina;
   fatos: FatoConhecimento[];
