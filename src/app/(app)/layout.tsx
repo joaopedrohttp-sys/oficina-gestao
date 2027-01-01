@@ -80,6 +80,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: '/mecanico', label: 'Mecânico', roles: ['master', 'admin', 'mecanico', 'atendimento'] },
     { href: '/estoque', label: 'Estoque', roles: ['master', 'admin', 'atendimento', 'mecanico', 'financeiro'] },
     { href: '/crm', label: 'CRM', roles: ['master', 'admin', 'atendimento'] },
+    { href: '/ia', label: 'IA', roles: ['master', 'admin', 'atendimento', 'financeiro'] },
     { href: '/financeiro', label: 'Financeiro', roles: ['master', 'admin', 'financeiro'] },
     { href: '/contas', label: 'Contas', roles: ['master', 'admin', 'financeiro'] },
     { href: '/contabilidade', label: 'Contabilidade', roles: ['master', 'admin', 'financeiro'] },
